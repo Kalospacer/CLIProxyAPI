@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/MoeForge/moego/ojson"
 	"io"
 	"net/http"
 	"strings"
@@ -106,7 +108,7 @@ func decisionUpstreamURL(protocol decisionProtocol, current *auth.Auth) string {
 	return baseURL + protocol.versionedPath
 }
 
-func (s *Server) decisionProtocolHandler(protocol decisionProtocol) gin.HandlerFunc {
+func (s *Server) decisionProtocolHandler(protocol decisionProtocol, arrayHandler ...gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if s == nil || s.handlers == nil || s.handlers.AuthManager == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": protocol.unavailableError})
@@ -115,6 +117,12 @@ func (s *Server) decisionProtocolHandler(protocol decisionProtocol) gin.HandlerF
 		body, errRead := io.ReadAll(io.LimitReader(c.Request.Body, 16<<20))
 		if errRead != nil {
 			c.JSON(clienterror.HTTPStatusFromErrorOr(errRead, http.StatusBadRequest), gin.H{"error": "Failed to read " + protocol.name + " request"})
+			return
+		}
+		// 同一路径上，数组式问题交给上游，原生对象式问题沿用专属凭据池。
+		if len(arrayHandler) != 0 && ojson.ParseBytes(body).Get("questions").IsArray() {
+			c.Request.Body = io.NopCloser(bytes.NewReader(body))
+			arrayHandler[0](c)
 			return
 		}
 		var routing struct {
