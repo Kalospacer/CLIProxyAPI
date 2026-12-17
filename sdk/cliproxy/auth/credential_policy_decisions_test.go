@@ -62,11 +62,11 @@ func TestDecisionCredentialPolicyRequiresDedicatedProvider(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if actual := credentialPolicyAllows(test.policy, test.auth); actual != test.expected {
-				t.Fatalf("credentialPolicyAllows() = %v, want %v", actual, test.expected)
+			if actual := CredentialPolicyAllows(test.policy, test.auth); actual != test.expected {
+				t.Fatalf("CredentialPolicyAllows() = %v, want %v", actual, test.expected)
 			}
-			if normalizeCredentialPolicy(test.policy) != test.policy {
-				t.Fatalf("normalizeCredentialPolicy(%q) rejected registered policy", test.policy)
+			if normalized, ok := NormalizeCredentialPolicy(test.policy); !ok || normalized != test.policy {
+				t.Fatalf("NormalizeCredentialPolicy(%q) rejected registered policy", test.policy)
 			}
 		})
 	}

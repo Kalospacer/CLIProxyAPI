@@ -28,7 +28,7 @@ func TestAntigravityModelEnumLocalKVRestart(t *testing.T) {
 	var calls atomic.Int32
 	generation := make(chan ojson.Result, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1internal:generateContent" {
+		if r.URL.Path == "/v1internal:generateContent" || r.URL.Path == "/v1internal:streamGenerateContent" {
 			body, errRead := io.ReadAll(r.Body)
 			if errRead != nil {
 				t.Error(errRead)
@@ -36,7 +36,12 @@ func TestAntigravityModelEnumLocalKVRestart(t *testing.T) {
 				return
 			}
 			generation <- ojson.ParseBytes(body)
-			_, _ = io.WriteString(w, `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}}`)
+			payload := `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}}`
+			if r.URL.Path == "/v1internal:streamGenerateContent" {
+				w.Header().Set("Content-Type", "text/event-stream")
+				payload = "data: " + payload + "\n\n"
+			}
+			_, _ = io.WriteString(w, payload)
 			return
 		}
 		if r.URL.Path != sdkauth.AntigravityModelsPath {
@@ -123,6 +128,7 @@ func TestAntigravityModelEnumLocalKVRestart(t *testing.T) {
 		t.Fatalf("reloaded grouped selection lost its web search capability: %+v", got)
 	}
 	restarted := &Service{cfg: &config.Config{AuthDir: authDir}, coreManager: second}
+	restarted.cfg.Antigravity.StrictHubEnvelope = true
 	restarted.registerModelsForAuth(t.Context(), loaded)
 	restarted.WaitAntigravityProbes()
 	// KV preserves enum selection, but the dynamic descriptors require a fresh catalog.

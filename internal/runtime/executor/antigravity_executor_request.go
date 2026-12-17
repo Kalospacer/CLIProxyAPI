@@ -326,29 +326,19 @@ func (b antigravityBuiltRequest) canonicalPayload() []byte {
 // enable-inference-traffic-migration, and use-aicode-preprod-endpoint) loaded
 // into selection.
 func resolveAntigravityAICodeTarget(cfg *config.Config, _ *cliproxyauth.Auth, selection cliproxyauth.AntigravityModelSelection) (mode string, useAICode bool, usePreprod bool) {
-	if envVal := strings.TrimSpace(os.Getenv("USE_AICODE")); envVal != "" {
-		if b, errParse := strconv.ParseBool(envVal); errParse == nil {
-			if b {
-				return config.AntigravityAICodeEndpointModeV1Alpha, true, selection.AICodeFlagsLoaded && selection.AICodePreprodEnabled
-			}
-			return config.AntigravityAICodeEndpointModeV1Internal, false, false
-		}
-	}
 	if cfg != nil {
-		if norm, ok := config.NormalizeAntigravityAICodeEndpointMode(cfg.Antigravity.AICodeEndpointMode); ok {
-			switch norm {
-			case config.AntigravityAICodeEndpointModeV1Alpha:
-				return norm, true, selection.AICodeFlagsLoaded && selection.AICodePreprodEnabled
-			case config.AntigravityAICodeEndpointModeAuto:
-				usePreprod = selection.AICodeFlagsLoaded && selection.AICodePreprodEnabled
-				trafficMigration := selection.AICodeTrafficMigrationEnabled ||
-					selection.AICodeExperimentFlags[cliproxyauth.AntigravityAICodeFlagEnableInferenceTrafficMigration]
-				useAICode = selection.AICodeFlagsLoaded && (selection.AICodeJetskiEnabled || trafficMigration || selection.AICodePreprodEnabled)
-				return norm, useAICode, usePreprod
-			}
-		}
+		mode = cfg.Antigravity.AICodeEndpointMode
 	}
-	return config.AntigravityAICodeEndpointModeV1Internal, false, false
+	mode = cliproxyauth.ResolveAntigravityAICodeMode(mode)
+	switch mode {
+	case config.AntigravityAICodeEndpointModeV1Alpha:
+		useAICode = true
+	case config.AntigravityAICodeEndpointModeAuto:
+		trafficMigration := selection.AICodeTrafficMigrationEnabled ||
+			selection.AICodeExperimentFlags[cliproxyauth.AntigravityAICodeFlagEnableInferenceTrafficMigration]
+		useAICode = selection.AICodeFlagsLoaded && (selection.AICodeJetskiEnabled || trafficMigration || selection.AICodePreprodEnabled)
+	}
+	return mode, useAICode, useAICode && selection.AICodeFlagsLoaded && selection.AICodePreprodEnabled
 }
 
 func resolveAntigravityAICodeBaseURL(auth *cliproxyauth.Auth) (string, bool) {
@@ -735,7 +725,7 @@ func (e *AntigravityExecutor) buildRequestForModelDocRouted(
 	helps.CanonicalizeAntigravityLabelsDoc(doc)
 	strictHub := e.cfg != nil && e.cfg.Antigravity.StrictHubEnvelope
 	nativeCLI := !strictHub && !useAICode && !reqOpts.crossAccountFailover && !isContinuationReq && (e.cfg == nil || strings.TrimSpace(e.cfg.Antigravity.UserAgentPlatform) == "")
-	isAgent := geminiToAntigravityDocForAuthWithFailover(doc, selection, projectID, auth, reqOpts.preserveSafetySettings, reqOpts.crossAccountFailover, strictHub, nativeCLI, derivedSessionIDs...)
+	isAgent := geminiToAntigravityDocForAuthWithFailoverMode(doc, selection, projectID, auth, reqOpts.preserveSafetySettings, reqOpts.crossAccountFailover, strictHub, nativeCLI, derivedSessionIDs...)
 	if useAICode {
 		if !reqOpts.preserveSafetySettings {
 			_ = doc.Delete("request.safety_settings")
@@ -1955,77 +1945,10 @@ func antigravityAuthID(auth *cliproxyauth.Auth) string {
 }
 
 const (
-	antigravitySignatureGrantScopeMetadataKey       = "cpa_signature_cache_grant"
-	antigravitySignatureGrantBindingMetadataKey     = "cpa_signature_cache_grant_binding"
-	antigravitySignatureGrantHomeBindingMetadataKey = "cpa_signature_cache_grant_home_binding"
+	antigravitySignatureGrantScopeMetadataKey       = cliproxyauth.AntigravitySignatureGrantScopeMetadataKey
+	antigravitySignatureGrantBindingMetadataKey     = cliproxyauth.AntigravitySignatureGrantBindingMetadataKey
+	antigravitySignatureGrantHomeBindingMetadataKey = cliproxyauth.AntigravitySignatureGrantHomeBindingMetadataKey
 )
-
-func antigravitySignatureGrantBinding(auth *cliproxyauth.Auth) string {
-	if auth == nil || auth.Metadata == nil {
-		return ""
-	}
-	refresh := strings.TrimSpace(metaStringValue(auth.Metadata, "refresh_token"))
-	access := strings.TrimSpace(metaStringValue(auth.Metadata, "access_token"))
-	if refresh == "" && access == "" {
-		return ""
-	}
-	return antigravityCredentialScope("grant:", refresh+"\x00"+access)
-}
-
-func antigravitySignatureGrantHomeBinding(auth *cliproxyauth.Auth) string {
-	if auth == nil || auth.Attributes == nil || strings.TrimSpace(metaStringValue(auth.Metadata, "refresh_token")) != "" {
-		return ""
-	}
-	homeScope := strings.TrimSpace(auth.Attributes[cliproxyauth.AntigravityModelEnumHomeScopeAttribute])
-	if homeScope == "" {
-		return ""
-	}
-	return antigravityCredentialScope("home-bind:", homeScope)
-}
-
-func antigravityHasValidSignatureGrant(auth *cliproxyauth.Auth) bool {
-	if auth == nil || auth.Metadata == nil {
-		return false
-	}
-	retained := strings.TrimSpace(metaStringValue(auth.Metadata, antigravitySignatureGrantScopeMetadataKey))
-	if retained == "" {
-		return false
-	}
-	tokenBinding := antigravitySignatureGrantBinding(auth)
-	if tokenBinding == "" {
-		return false
-	}
-	binding := strings.TrimSpace(metaStringValue(auth.Metadata, antigravitySignatureGrantBindingMetadataKey))
-	if binding != "" && binding == tokenBinding {
-		return true
-	}
-	homeBinding := strings.TrimSpace(metaStringValue(auth.Metadata, antigravitySignatureGrantHomeBindingMetadataKey))
-	if homeBinding != "" {
-		if expected := antigravitySignatureGrantHomeBinding(auth); expected != "" && homeBinding == expected {
-			return true
-		}
-	}
-	return false
-}
-
-func antigravitySignatureGrantIdentity(auth *cliproxyauth.Auth) string {
-	if auth == nil {
-		return ""
-	}
-	binding := antigravitySignatureGrantBinding(auth)
-	if binding == "" {
-		return ""
-	}
-	if antigravityHasValidSignatureGrant(auth) {
-		return strings.TrimSpace(metaStringValue(auth.Metadata, antigravitySignatureGrantScopeMetadataKey))
-	}
-	if auth.Attributes != nil && strings.TrimSpace(metaStringValue(auth.Metadata, "refresh_token")) == "" {
-		if homeScope := strings.TrimSpace(auth.Attributes[cliproxyauth.AntigravityModelEnumHomeScopeAttribute]); homeScope != "" {
-			return antigravityCredentialScope("home-grant:", homeScope)
-		}
-	}
-	return binding
-}
 
 func antigravitySignatureCacheScope(auth *cliproxyauth.Auth) string {
 	if auth == nil {
@@ -2041,7 +1964,7 @@ func antigravitySignatureCacheScope(auth *cliproxyauth.Auth) string {
 			scope = "source:" + source
 		}
 	}
-	grantIdentity := antigravitySignatureGrantIdentity(auth)
+	grantIdentity := auth.AntigravitySignatureGrant("").Identity
 	if grantIdentity == "" {
 		return ""
 	}
@@ -2063,10 +1986,14 @@ func geminiToAntigravityDocForAuth(doc *ojson.Doc, selection cliproxyauth.Antigr
 }
 
 func geminiToAntigravityDocForAuthWithOptions(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, preserveSafetySettings bool, derivedSessionIDs ...string) bool {
-	return geminiToAntigravityDocForAuthWithFailover(doc, selection, projectID, auth, preserveSafetySettings, false, false, false, derivedSessionIDs...)
+	return geminiToAntigravityDocForAuthWithFailover(doc, selection, projectID, auth, preserveSafetySettings, false, false, derivedSessionIDs...)
 }
 
-func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, preserveSafetySettings, crossAccountFailover, strict, nativeCLI bool, derivedSessionIDs ...string) bool {
+func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, preserveSafetySettings, crossAccountFailover, strict bool, derivedSessionIDs ...string) bool {
+	return geminiToAntigravityDocForAuthWithFailoverMode(doc, selection, projectID, auth, preserveSafetySettings, crossAccountFailover, strict, false, derivedSessionIDs...)
+}
+
+func geminiToAntigravityDocForAuthWithFailoverMode(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, preserveSafetySettings, crossAccountFailover, strict, nativeCLI bool, derivedSessionIDs ...string) bool {
 	if doc == nil {
 		return false
 	}

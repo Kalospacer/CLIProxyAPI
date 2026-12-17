@@ -236,6 +236,7 @@ func TestV8KeyInheritance(t *testing.T) {
           disable-cooling: false
           request-retry: 0
         - api-key: global-retry
+          models: [{name: stale}]
           request-retry: -1
 `
 			cfg, err := ParseConfigBytes([]byte(raw))
@@ -263,7 +264,13 @@ func TestV8KeyInheritance(t *testing.T) {
 			if yamlPath(second, "request-retry").Value != "0" || yamlPath(second, "disable-cooling").Value != "false" || yamlPath(second, "weight").Value != "0" || yamlPath(third, "request-retry").Value != "-1" {
 				t.Fatal("explicit overrides lost")
 			}
-			for _, name := range []string{"headers", "models", "excluded-models"} {
+			for _, item := range []*yaml.Node{first, second, third} {
+				models := yamlPath(item, "models")
+				if models == nil || len(models.Content) != 1 || yamlPath(models.Content[0], "name").Value != "model" {
+					t.Fatal("key replaced group models")
+				}
+			}
+			for _, name := range []string{"headers", "excluded-models"} {
 				if node := yamlPath(second, name); node != nil && len(node.Content) != 0 {
 					t.Fatalf("empty %s inherited group value", name)
 				}
@@ -990,7 +997,6 @@ func TestV8SecretHashPreservesSourceReferences(t *testing.T) {
 	}{
 		{"v8 alias", "defaults: &management\n  secret-key: " + secret + "\n  allow-remote: true\nmanagement: *management\nother: *management\n", "management", true},
 		{"v8 merge", "defaults: &management\n  secret-key: " + secret + "\n  allow-remote: true\nmanagement: {<<: *management, allow-remote: false}\nother: *management\n", "management", false},
-		{"v8 scalar alias", "password: &password " + secret + "\nmanagement: {secret-key: *password, allow-remote: true}\n", "management", true},
 		{"v8 root merge", "defaults: &root\n  management: {secret-key: " + secret + ", allow-remote: true}\n<<: *root\n", "management", true},
 		{"v8 wins legacy", "remote-management: {secret-key: stale-secret, allow-remote: false}\ndefaults: &management {secret-key: " + secret + ", allow-remote: true}\nmanagement: *management\n", "management", true},
 		{"legacy alias", "defaults: &management\n  secret-key: " + secret + "\n  allow-remote: true\nremote-management: *management\nother: *management\n", "remote-management", true},

@@ -37,7 +37,7 @@ func TestCopilotGeminiTranslatorIsolation(t *testing.T) {
 				}
 				if tc.target == translator.FormatCodex {
 					if out.Get("stream").Type != ojson.True || out.Get("store").Type != ojson.False || out.Get("parallel_tool_calls").Type != ojson.True ||
-						out.Get("include").Raw != `["reasoning.encrypted_content"]` || out.Get("reasoning.effort").String() != "medium" {
+						out.Get("include").Raw != `["reasoning.encrypted_content"]` || out.Get("reasoning.effort").String() != "high" {
 						t.Fatalf("unexpected Codex defaults: %s", result.Body)
 					}
 				} else if tc.target == translator.FormatOpenAIResponse {

@@ -84,6 +84,14 @@ func (cfg *Config) SanitizeCodexHeaderDefaults() {
 	cfg.Codex.SignInWithChatGPTIdentifier = strings.TrimSpace(cfg.Codex.SignInWithChatGPTIdentifier)
 }
 
+// SanitizeClientCodex trims and deduplicates configured client.codex string lists.
+func (cfg *Config) SanitizeClientCodex() {
+	if cfg == nil {
+		return
+	}
+	cfg.Client.Codex.ExtraUserAgents = NormalizeCodexExtraUserAgents(cfg.Client.Codex.ExtraUserAgents)
+}
+
 // SanitizeClaudeHeaderDefaults trims surrounding whitespace from the
 // configured Claude fingerprint baseline values, normalizes the native
 // entrypoint and beta override lists, and resets an unknown client-request-id
@@ -381,7 +389,7 @@ func (cfg *Config) SanitizeCodexKeys() {
 	if cfg == nil {
 		return
 	}
-	cfg.CodexKey = sanitizeCodexKeyEntries(cfg.CodexKey)
+	cfg.CodexKey = sanitizeCodexKeyEntries(cfg.CodexKey, "codex")
 }
 
 // SanitizeXAIKeys removes xAI API key entries missing a BaseURL.
@@ -390,10 +398,7 @@ func (cfg *Config) SanitizeXAIKeys() {
 	if cfg == nil {
 		return
 	}
-	cfg.XAIKey = sanitizeCodexKeyEntries(cfg.XAIKey)
-	for i := range cfg.XAIKey {
-		cfg.XAIKey[i].AlphaSearch = false
-	}
+	cfg.XAIKey = sanitizeCodexKeyEntries(cfg.XAIKey, "xai")
 }
 
 // SanitizeMetaKeys normalizes Meta API key entries, defaulting BaseURL to https://api.meta.ai/v1 if empty.
@@ -401,7 +406,7 @@ func (cfg *Config) SanitizeMetaKeys() {
 	if cfg == nil {
 		return
 	}
-	cfg.MetaKey = sanitizeMetaKeyEntries(cfg.MetaKey)
+	cfg.MetaKey = sanitizeCodexKeyEntries(cfg.MetaKey, "meta")
 }
 
 // SanitizeTypeSafeKeys normalizes TypeSafe AI API key entries,
@@ -410,7 +415,7 @@ func (cfg *Config) SanitizeTypeSafeKeys() {
 	if cfg == nil {
 		return
 	}
-	cfg.TypeSafeKey = sanitizeCodexStyleKeyEntries(cfg.TypeSafeKey, typeSafeDefaultBaseURL)
+	cfg.TypeSafeKey = sanitizeCodexKeyEntries(cfg.TypeSafeKey, "typesafe")
 }
 
 // SanitizeDecisionKeys normalizes native decision API key entries, defaulting
@@ -419,8 +424,8 @@ func (cfg *Config) SanitizeDecisionKeys() {
 	if cfg == nil {
 		return
 	}
-	cfg.DecisionOpenAIKey = sanitizeCodexStyleKeyEntries(cfg.DecisionOpenAIKey, decisionOpenAIDefaultBaseURL)
-	cfg.DecisionGeminiKey = sanitizeCodexStyleKeyEntries(cfg.DecisionGeminiKey, decisionGeminiDefaultBaseURL)
+	cfg.DecisionOpenAIKey = sanitizeCodexKeyEntries(cfg.DecisionOpenAIKey, "decision-openai")
+	cfg.DecisionGeminiKey = sanitizeCodexKeyEntries(cfg.DecisionGeminiKey, "decision-gemini")
 }
 
 // Default upstream roots used when a grouped-key credential omits base-url.
@@ -430,83 +435,71 @@ const (
 	typeSafeDefaultBaseURL       = "https://api.typesafe.ai"
 )
 
-func sanitizeCodexStyleKeyEntries(entries []CodexKey, defaultBaseURL string) []CodexKey {
-	if len(entries) == 0 {
-		return entries
+// DefaultCredentialBaseURL returns the implicit config endpoint. Providers
+// which defer endpoint selection to their executor have no config default.
+func DefaultCredentialBaseURL(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "typesafe":
+		return typeSafeDefaultBaseURL
+	case "decision-openai":
+		return decisionOpenAIDefaultBaseURL
+	case "decision-gemini":
+		return decisionGeminiDefaultBaseURL
+	case "meta":
+		return "https://api.meta.ai/v1"
 	}
-	out := make([]CodexKey, 0, len(entries))
-	for i := range entries {
-		e := entries[i]
-		e.APIKey = strings.TrimSpace(e.APIKey)
-		hasBundledKey := false
-		for j := range e.APIKeyEntries {
-			e.APIKeyEntries[j].APIKey = strings.TrimSpace(e.APIKeyEntries[j].APIKey)
-			if e.APIKeyEntries[j].APIKey != "" {
-				hasBundledKey = true
+	return ""
+}
+
+// NormalizeProviderFields applies provider defaults independently of file-only
+// filtering. Stored option trees may omit their credential and endpoint fields.
+func (e *CodexKey) NormalizeProviderFields(provider string) {
+	e.Prefix = normalizeModelPrefix(e.Prefix)
+	e.BaseURL = strings.TrimSpace(e.BaseURL)
+	e.Headers = NormalizeHeaders(e.Headers)
+	e.ExcludedModels = NormalizeExcludedModels(e.ExcludedModels)
+	if apiKeyFamilies[provider+"-api-key"] {
+		members := e.APIKeyEntries[:0]
+		for _, member := range e.APIKeyEntries {
+			member.APIKey = strings.TrimSpace(member.APIKey)
+			if member.APIKey != "" {
+				members = append(members, member)
 			}
 		}
-		// These families require a usable API key; bundled api-key-entries may
-		// carry the keys instead of the top-level api-key.
-		if e.APIKey == "" && !hasBundledKey {
-			continue
-		}
-		e.Prefix = normalizeModelPrefix(e.Prefix)
-		e.BaseURL = strings.TrimSpace(e.BaseURL)
-		if e.BaseURL == "" {
-			e.BaseURL = defaultBaseURL
-		}
-		e.Headers = NormalizeHeaders(e.Headers)
-		e.ExcludedModels = NormalizeExcludedModels(e.ExcludedModels)
-		e.AlphaSearch = false
-		e.Websockets = false
-		out = append(out, e)
+		e.APIKeyEntries = members
 	}
-	return out
-}
-
-func sanitizeMetaKeyEntries(entries []MetaKey) []MetaKey {
-	if len(entries) == 0 {
-		return entries
-	}
-	out := make([]MetaKey, 0, len(entries))
-	for i := range entries {
-		e := entries[i]
+	if provider == "meta" || provider == "typesafe" || provider == "decision-openai" || provider == "decision-gemini" {
 		e.APIKey = strings.TrimSpace(e.APIKey)
-		// meta-api-key requires a valid API key. DCA tokens require OAuth storage (auths/*.json).
-		if e.APIKey == "" || strings.HasPrefix(e.APIKey, "dca:") {
-			continue
-		}
-		e.Prefix = normalizeModelPrefix(e.Prefix)
-		e.BaseURL = strings.TrimSpace(e.BaseURL)
 		if e.BaseURL == "" {
-			e.BaseURL = "https://api.meta.ai/v1"
+			e.BaseURL = DefaultCredentialBaseURL(provider)
 		}
-		e.Headers = NormalizeHeaders(e.Headers)
-		e.ExcludedModels = NormalizeExcludedModels(e.ExcludedModels)
-		e.AlphaSearch = false
-		out = append(out, e)
 	}
-	return out
+	if provider == "xai" || provider == "meta" {
+		e.AlphaSearch = false
+		e.HTTPToWebsockets = false
+	}
 }
 
-func sanitizeCodexKeyEntries(entries []CodexKey) []CodexKey {
+func sanitizeCodexKeyEntries(entries []CodexKey, provider string) []CodexKey {
 	if len(entries) == 0 {
 		return entries
 	}
 	out := make([]CodexKey, 0, len(entries))
-	for i := range entries {
-		e := entries[i]
-		e.Prefix = normalizeModelPrefix(e.Prefix)
-		e.BaseURL = strings.TrimSpace(e.BaseURL)
-		e.Headers = NormalizeHeaders(e.Headers)
-		e.ExcludedModels = NormalizeExcludedModels(e.ExcludedModels)
-		for j := range e.APIKeyEntries {
-			e.APIKeyEntries[j].APIKey = strings.TrimSpace(e.APIKeyEntries[j].APIKey)
-		}
-		if e.BaseURL == "" {
+	for _, entry := range entries {
+		entry.NormalizeProviderFields(provider)
+		if provider == "meta" {
+			// DCA tokens require OAuth storage.
+			if entry.APIKey == "" || strings.HasPrefix(entry.APIKey, "dca:") {
+				continue
+			}
+		} else if provider == "typesafe" || provider == "decision-openai" || provider == "decision-gemini" {
+			if entry.APIKey == "" && len(entry.APIKeyEntries) == 0 {
+				continue
+			}
+		} else if entry.BaseURL == "" {
 			continue
 		}
-		out = append(out, e)
+		out = append(out, entry)
 	}
 	return out
 }
@@ -715,19 +708,23 @@ func (cfg *Config) SanitizeClaudeKeys() {
 		return
 	}
 	for i := range cfg.ClaudeKey {
-		entry := &cfg.ClaudeKey[i]
-		entry.Prefix = normalizeModelPrefix(entry.Prefix)
-		entry.Headers = NormalizeHeaders(entry.Headers)
-		entry.ExcludedModels = NormalizeExcludedModels(entry.ExcludedModels)
-		entry.Cloak = NormalizeCloakConfig(entry.Cloak)
-		// Only a recognized value is rewritten. An unrecognized one is preserved as
-		// written so sanitizing a config file never destroys operator input; the
-		// request path falls back to the default profile and reports it once.
-		if normalized, ok := NormalizeClaudeFingerprintProfile(entry.FingerprintProfile); ok {
-			entry.FingerprintProfile = normalized
-		} else {
-			entry.FingerprintProfile = strings.TrimSpace(entry.FingerprintProfile)
-		}
+		cfg.ClaudeKey[i].NormalizeProviderFields()
+	}
+}
+
+// NormalizeProviderFields also applies to persisted Claude execution options.
+func (entry *ClaudeKey) NormalizeProviderFields() {
+	entry.Prefix = normalizeModelPrefix(entry.Prefix)
+	entry.Headers = NormalizeHeaders(entry.Headers)
+	entry.ExcludedModels = NormalizeExcludedModels(entry.ExcludedModels)
+	entry.Cloak = NormalizeCloakConfig(entry.Cloak)
+	// Only a recognized value is rewritten. An unrecognized one is preserved as
+	// written so sanitizing a config file never destroys operator input; the
+	// request path falls back to the default profile and reports it once.
+	if normalized, ok := NormalizeClaudeFingerprintProfile(entry.FingerprintProfile); ok {
+		entry.FingerprintProfile = normalized
+	} else {
+		entry.FingerprintProfile = strings.TrimSpace(entry.FingerprintProfile)
 	}
 }
 

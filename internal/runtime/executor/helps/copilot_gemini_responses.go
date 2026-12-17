@@ -31,7 +31,7 @@ func convertCopilotGeminiRequestToResponses(model string, body []byte, stream bo
 	if doc.Get("service_tier").String() == "ultrafast" {
 		_ = doc.Delete("service_tier")
 	}
-	if doc.Get("reasoning.effort").String() == "medium" && !copilotGeminiHasExplicitEffort(body) {
+	if effort := doc.Get("reasoning.effort").String(); (effort == "medium" || effort == "high") && !copilotGeminiHasExplicitEffort(body) {
 		_ = doc.Delete("reasoning")
 	}
 	return doc.Bytes(), nil

@@ -79,6 +79,10 @@ go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRE
 - `sdk/cliproxy/` — Embeddable SDK entry (service/builder/watchers/pipeline)
 - `test/` — Cross-module integration tests
 
+## Shared Credential Logic
+- Implement shared credential rules once in CLIProxyAPI and expose them through its public SDK. CLIProxyAPIHome must call the SDK directly and keep only project-specific logic, such as persistence and cluster scheduling.
+- Verify that CLIProxyAPIHome inherits compatible rule changes for existing providers by updating only the CLIProxyAPI dependency in `go.mod`.
+
 ## Code Conventions
 - Keep changes small and simple (KISS)
 - Comments in English only
@@ -136,3 +140,7 @@ go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRE
 - 新增 `internal/cache/antigravity_lifecycle_cache.go`（`AntigravityLifecycleState`、`BeginAntigravityLifecycle`、`FinishAntigravityLifecycle`），独立于 reasoning replay 缓存维护最小多轮轨迹与分会话 FNV-1a64 `sessionId`；缺会话标识或存储故障时优雅降级，不编造步号。
 - 除图片模型与 `web_search` 外，普通文本非流式推理统一走上游 `streamGenerateContent?alt=sse`（保留无 `finishReason` 正常收尾保护）；保留 CPA 既有模型别名，`thinkingLevel` 规范为大写枚举（保留数值型）。详见 `docs/antigravity-stravia-parity.zh-CN.md`。
 - 已在隔离环境完成真实 **Codex 0.160.0**、**DSH 0.2.2-rc.1** 与 **AstrBot 4.28.0**（Chat 流式/非流式 + Responses 流式）三客户端多轮与内置工具端到端验证，并修复阶段 C 暴露的 Codex 显式会话键（`CanonicalSessionIDMetadataKey` / `Session_id` / `prompt_cache_key`）解析缺口；16 条最终捕获全部逐字节匹配官方 CLI 1.5.13 的 TLS JA3、ALPN 与 HTTP/1.1 头序。
+
+## 2026-12-14 — CPA v8 渠道模型
+
+模型仅在渠道级 `models` 中维护。密钥不覆盖模型列表，测试下拉框使用渠道草稿。保留密钥级排除规则、代理、优先级和启停状态。旧配置应先按渠道合并模型和别名，再删除密钥级 `models`。

@@ -24,19 +24,22 @@ func validateCredentialWeightsNode(node *yaml.Node) error {
 	if err != nil {
 		return err
 	}
+	families := make(map[string]bool, len(v8KeyFamilies))
+	for _, family := range v8KeyFamilies {
+		families[family.old] = true
+	}
 	for index := 0; root != nil && root.Kind == yaml.MappingNode && index+1 < len(root.Content); index += 2 {
 		name := root.Content[index].Value
 		value := root.Content[index+1]
-		if allowBundled, ok := apiKeyFamilies[name]; ok {
-			if errValidate := validateWeightSequenceNode(value, name, allowBundled); errValidate != nil {
-				return errValidate
-			}
+		if !families[name] {
 			continue
 		}
 		if name == "openai-compatibility" {
 			if errValidate := validateOpenAICompatibilityWeightNodes(value); errValidate != nil {
 				return errValidate
 			}
+		} else if errValidate := validateWeightSequenceNode(value, name, apiKeyFamilies[name]); errValidate != nil {
+			return errValidate
 		}
 	}
 	return nil

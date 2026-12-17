@@ -25,7 +25,11 @@ func TestVertexOpenAPIConfigDecoding(t *testing.T) {
       alias: openapi-model
       openapi: true
     - name: automatic-model`
-			raw := layout.prefix + layout.indent + strings.ReplaceAll(keyConfig, "\n", "\n"+layout.indent) + `
+			entryYAML := layout.indent + strings.ReplaceAll(keyConfig, "\n", "\n"+layout.indent)
+			if layout.name == "v8" {
+				entryYAML = strings.ReplaceAll(entryYAML, "\n          models:", "\n      models:")
+			}
+			raw := layout.prefix + entryYAML + `
 oauth:
   model-alias:
     vertex:

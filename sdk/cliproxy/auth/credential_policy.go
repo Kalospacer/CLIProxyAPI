@@ -28,18 +28,31 @@ const (
 	DecisionGeminiProvider = "decision-gemini"
 )
 
-func normalizeCredentialPolicy(policy string) string {
-	switch strings.ToLower(strings.TrimSpace(policy)) {
+// NormalizeCredentialPolicy accepts an omitted policy and preserves an unknown
+// name so it cannot inadvertently become an unrestricted selection.
+func NormalizeCredentialPolicy(policy string) (string, bool) {
+	policy = strings.TrimSpace(policy)
+	switch strings.ToLower(policy) {
 	case CredentialPolicyCodexAlphaSearchV1:
-		return CredentialPolicyCodexAlphaSearchV1
+		return CredentialPolicyCodexAlphaSearchV1, true
 	case CredentialPolicyTypeSafeSystemOneV1, CredentialPolicyOpenAIDecisionsV1, CredentialPolicyGeminiDecisionsV1:
-		return strings.ToLower(strings.TrimSpace(policy))
+		return strings.ToLower(policy), true
+	case "":
+		return "", true
 	default:
-		return ""
+		return policy, false
 	}
 }
 
-func credentialPolicyAllows(policy string, auth *Auth) bool {
+// CredentialPolicyAllows applies a dispatch policy to a credential.
+func CredentialPolicyAllows(policy string, auth *Auth) bool {
+	policy, valid := NormalizeCredentialPolicy(policy)
+	if !valid {
+		return false
+	}
+	if policy == "" {
+		return true
+	}
 	if auth == nil {
 		return false
 	}

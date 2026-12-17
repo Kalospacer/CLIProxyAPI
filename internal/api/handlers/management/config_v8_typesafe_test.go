@@ -23,6 +23,7 @@ func TestConfigV8TypeSafeFrontendRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	legacy := `# Keep TypeSafe configuration
 port: 8317
+server: {server-id: 18a19433-b5f6-47b8-8312-07278abb84c1}
 api-keys: [fixture-client]
 plugins:
   enabled: false
@@ -177,7 +178,7 @@ func TestConfigV8TypeSafeRejectsInvalidBundledWeights(t *testing.T) {
 	for _, weight := range []string{"1.5", "1000001", `"7"`} {
 		t.Run(weight, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			raw := []byte("port: 8317\ntypesafe-api-key:\n  - api-key: fixture-parent\n    base-url: https://api.typesafe.ai\n")
+			raw := []byte("port: 8317\nserver: {server-id: 18a19433-b5f6-47b8-8312-07278abb84c1}\ntypesafe-api-key:\n  - api-key: fixture-parent\n    base-url: https://api.typesafe.ai\n")
 			if err := os.WriteFile(path, raw, 0600); err != nil {
 				t.Fatal(err)
 			}
